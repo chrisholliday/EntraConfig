@@ -1,0 +1,63 @@
+# Logs
+Logs/
+*.log
+
+# Reports - may contain sensitive tenant data
+Reports/
+*.xlsx
+*.csv
+*.json
+*.html
+
+# Credentials and secrets
+*.credential
+*.cred
+*.key
+*.pfx
+*.pem
+
+# Environment-specific files
+.env
+.env.local
+config.json
+settings.json
+
+# Break-glass account information (store securely offline)
+breakglass-*.txt
+emergency-access-*.txt
+
+# PowerShell module cache
+PSModuleCache/
+
+# VS Code settings (optional - uncomment if needed)
+# .vscode/
+
+# macOS
+.DS_Store
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# Backup files
+*.bak
+*.backup
+*~
+
+# Temp files
+temp/
+tmp/
+*.tmp
+
+# Test results
+TestResults/
+test-results/
+
+# Personal notes
+NOTES.md
+TODO.md
+personal-*.md
+
+# Compliance assessment outputs
+ScubaResults/
+M365BaselineConformance.html
