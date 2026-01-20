@@ -4,7 +4,9 @@
 
 .DESCRIPTION
     Orchestrates the complete deployment of FedRAMP, SCUBA, and CIS compliant
-    configurations for Microsoft Entra ID in GCC Moderate environment.
+    configurations for Microsoft Entra ID.
+    
+    Compatible with: Commercial/Public Cloud, GCC Moderate, GCC High, GCC DoD
     
     Deployment order:
     1. Baseline tenant configuration
@@ -35,7 +37,8 @@
 .NOTES
     Requires Microsoft.Graph PowerShell modules
     Requires Global Administrator or equivalent permissions
-    GCC Moderate uses commercial cloud endpoint (Global)
+    Defaults to commercial cloud endpoint (also used by GCC Moderate)
+    For GCC High/DoD, use: Connect-MgGraph -Environment USGov
 #>
 
 [CmdletBinding()]
@@ -92,19 +95,19 @@ function Write-Header {
     param([string]$Title)
     
     Write-Host "`n" -NoNewline
-    Write-Host "=" * 80 -ForegroundColor Magenta
+    Write-Host '=' * 80 -ForegroundColor Magenta
     Write-Host " $Title" -ForegroundColor Magenta
-    Write-Host "=" * 80 -ForegroundColor Magenta
-    Write-Host ""
+    Write-Host '=' * 80 -ForegroundColor Magenta
+    Write-Host ''
 }
 
 function Test-Prerequisites {
-    Write-Header "Checking Prerequisites"
+    Write-Header 'Checking Prerequisites'
     
     $allGood = $true
     
     # Check PowerShell version
-    Write-Log "Checking PowerShell version..." -Level INFO
+    Write-Log 'Checking PowerShell version...' -Level INFO
     if ($PSVersionTable.PSVersion.Major -lt 7) {
         Write-Log "PowerShell 7+ required. Current: $($PSVersionTable.PSVersion)" -Level ERROR
         $allGood = $false
@@ -121,7 +124,7 @@ function Test-Prerequisites {
         'Microsoft.Graph.Users'
     )
     
-    Write-Log "Checking required modules..." -Level INFO
+    Write-Log 'Checking required modules...' -Level INFO
     foreach ($module in $requiredModules) {
         $installedModule = Get-Module -ListAvailable -Name $module
         
@@ -136,22 +139,24 @@ function Test-Prerequisites {
     }
     
     # Check Graph connection
-    Write-Log "Checking Microsoft Graph connection..." -Level INFO
+    Write-Log 'Checking Microsoft Graph connection...' -Level INFO
     try {
         $context = Get-MgContext
         
         if ($null -eq $context) {
-            Write-Log "Not connected to Microsoft Graph" -Level WARNING
+            Write-Log 'Not connected to Microsoft Graph' -Level WARNING
             return $allGood
         }
         
         Write-Log "Connected as: $($context.Account)" -Level SUCCESS
         Write-Log "Environment: $($context.Environment)" -Level INFO
         
-        if ($context.Environment -ne 'Global') {
-            Write-Log "WARNING: Not connected to commercial cloud (Global) environment" -Level WARNING
-            Write-Log "Current environment: $($context.Environment)" -Level WARNING
-            Write-Log "GCC Moderate uses the commercial cloud (Global) endpoint" -Level WARNING
+        # Inform about environment (not a warning, just informational)
+        if ($context.Environment -eq 'Global') {
+            Write-Log 'Connected to: Commercial/Public Cloud (also used by GCC Moderate)' -Level INFO
+        }
+        elseif ($context.Environment -like '*USGov*') {
+            Write-Log 'Connected to: US Government Cloud (GCC High/DoD)' -Level INFO
         }
         
         # Check required scopes
@@ -170,7 +175,7 @@ function Test-Prerequisites {
         }
         
         if ($missingScopes.Count -gt 0) {
-            Write-Log "Missing required permissions:" -Level WARNING
+            Write-Log 'Missing required permissions:' -Level WARNING
             foreach ($scope in $missingScopes) {
                 Write-Log "  - $scope" -Level WARNING
             }
@@ -214,30 +219,31 @@ function Invoke-DeploymentStep {
     catch {
         Write-Log "Error in ${StepName}: $($_.Exception.Message)" -Level ERROR
         $script:DeploymentErrors += [PSCustomObject]@{
-            Step    = $StepName
-            Error   = $_.Exception.Message
-            Time    = Get-Date
+            Step  = $StepName
+            Error = $_.Exception.Message
+            Time  = Get-Date
         }
         return $false
     }
 }
 
-function Connect-EntraGCC {
-    Write-Header "Connecting to Microsoft Graph (GCC Moderate)"
+function Connect-MgGraphWithScopes {
+    Write-Header 'Connecting to Microsoft Graph'
     
     try {
         $scopes = @(
-            "Policy.ReadWrite.ConditionalAccess",
-            "Policy.Read.All",
-            "Policy.ReadWrite.Authorization",
-            "Directory.ReadWrite.All",
-            "Organization.ReadWrite.All",
-            "RoleManagement.ReadWrite.Directory",
-            "User.Read.All"
+            'Policy.ReadWrite.ConditionalAccess',
+            'Policy.Read.All',
+            'Policy.ReadWrite.Authorization',
+            'Directory.ReadWrite.All',
+            'Organization.ReadWrite.All',
+            'RoleManagement.ReadWrite.Directory',
+            'User.Read.All'
         )
         
-        Write-Log "Connecting to GCC Moderate (commercial cloud)..." -Level INFO
-        Write-Log "Required permissions will be requested" -Level INFO
+        Write-Log 'Connecting to Microsoft Graph...' -Level INFO
+        Write-Log 'Required permissions will be requested' -Level INFO
+        Write-Log 'For GCC High/DoD: Use Connect-MgGraph -Environment USGov' -Level INFO
         
         Connect-MgGraph -Scopes $scopes
         
@@ -254,26 +260,26 @@ function Connect-EntraGCC {
 }
 
 function Show-DeploymentSummary {
-    Write-Header "Deployment Summary"
+    Write-Header 'Deployment Summary'
     
     $successCount = ($script:DeploymentLog | Where-Object { $_ -like '*SUCCESS*' }).Count
     $errorCount = $script:DeploymentErrors.Count
     $warningCount = ($script:DeploymentLog | Where-Object { $_ -like '*WARNING*' }).Count
     
-    Write-Host "Deployment Statistics:" -ForegroundColor Cyan
+    Write-Host 'Deployment Statistics:' -ForegroundColor Cyan
     Write-Host "  Successful steps: $successCount" -ForegroundColor Green
     Write-Host "  Warnings: $warningCount" -ForegroundColor Yellow
     Write-Host "  Errors: $errorCount" -ForegroundColor $(if ($errorCount -gt 0) { 'Red' } else { 'Green' })
     
     if ($script:DeploymentErrors.Count -gt 0) {
         Write-Host "`nErrors encountered:" -ForegroundColor Red
-        foreach ($error in $script:DeploymentErrors) {
-            Write-Host "  [$($error.Step)] $($error.Error)" -ForegroundColor Red
+        foreach ($deploymentError in $script:DeploymentErrors) {
+            Write-Host "  [$($deploymentError.Step)] $($deploymentError.Error)" -ForegroundColor Red
         }
     }
     
     # Export log
-    $logPath = Join-Path $PSScriptRoot "Logs"
+    $logPath = Join-Path $PSScriptRoot 'Logs'
     if (-not (Test-Path -Path $logPath)) {
         New-Item -ItemType Directory -Path $logPath -Force | Out-Null
     }
@@ -289,22 +295,21 @@ function Show-DeploymentSummary {
 try {
     $startTime = Get-Date
     
-    Write-Host @"
+    Write-Host @'
 ╔══════════════════════════════════════════════════════════════════════════════╗
 ║                                                                              ║
 ║          Entra ID Compliance Configuration Deployment                        ║
 ║                                                                              ║
-║          GCC Moderate Environment                                            ║
 ║          FedRAMP | SCUBA | CIS Benchmarks                                    ║
 ║                                                                              ║
 ╚══════════════════════════════════════════════════════════════════════════════╝
-"@ -ForegroundColor Cyan
+'@ -ForegroundColor Cyan
     
-    Write-Host ""
+    Write-Host ''
     Write-Log "Deployment started at: $startTime" -Level INFO
     
     if ($WhatIf) {
-        Write-Log "Running in WhatIf mode - NO CHANGES will be made" -Level WARNING
+        Write-Log 'Running in WhatIf mode - NO CHANGES will be made' -Level WARNING
     }
     
     # Step 0: Prerequisites
@@ -312,21 +317,21 @@ try {
         $prereqsPassed = Test-Prerequisites
         
         if (-not $prereqsPassed) {
-            Write-Log "Prerequisites not met. Please address the issues above." -Level ERROR
-            Write-Log "Use -SkipPrerequisites to bypass checks (not recommended)" -Level WARNING
+            Write-Log 'Prerequisites not met. Please address the issues above.' -Level ERROR
+            Write-Log 'Use -SkipPrerequisites to bypass checks (not recommended)' -Level WARNING
             exit 1
         }
     }
     else {
-        Write-Log "Skipping prerequisite checks (not recommended)" -Level WARNING
+        Write-Log 'Skipping prerequisite checks (not recommended)' -Level WARNING
     }
     
     # Check/establish connection
     $context = Get-MgContext
     if ($null -eq $context) {
-        $connected = Connect-EntraGCC
+        $connected = Connect-MgGraphWithScopes
         if (-not $connected) {
-            Write-Log "Failed to connect to Microsoft Graph. Exiting." -Level ERROR
+            Write-Log 'Failed to connect to Microsoft Graph. Exiting.' -Level ERROR
             exit 1
         }
     }
@@ -342,8 +347,34 @@ try {
         }
     }
     else {
-        Write-Log "`nWARNING: No break-glass accounts configured!" -Level WARNING
-        Write-Log "Consider creating break-glass accounts and excluding them from CA policies" -Level WARNING
+        Write-Log "`n" -Level ERROR
+        Write-Host '═' * 80 -ForegroundColor Red
+        Write-Log 'CRITICAL: No break-glass accounts configured!' -Level ERROR
+        Write-Host '═' * 80 -ForegroundColor Red
+        Write-Host ''
+        Write-Host 'Deploying Conditional Access policies without break-glass account exclusions' -ForegroundColor Yellow
+        Write-Host 'can LOCK YOU OUT of your tenant if policies are misconfigured or enabled.' -ForegroundColor Yellow
+        Write-Host ''
+        Write-Host 'Recommended actions:' -ForegroundColor Cyan
+        Write-Host '  1. Create dedicated break-glass accounts (2 minimum)' -ForegroundColor White
+        Write-Host '  2. Store credentials in a secure location (offline)' -ForegroundColor White
+        Write-Host '  3. Create an Azure AD group for break-glass accounts' -ForegroundColor White
+        Write-Host "  4. Rerun with: -ExcludeBreakGlassGroup '<GroupObjectId>'" -ForegroundColor White
+        Write-Host ''
+        Write-Host 'Reference: https://learn.microsoft.com/entra/identity/role-based-access-control/security-emergency-access' -ForegroundColor Cyan
+        Write-Host ''
+        
+        if (-not $WhatIf) {
+            $confirmation = Read-Host "Type 'I UNDERSTAND THE RISKS' to continue without break-glass accounts"
+            if ($confirmation -ne 'I UNDERSTAND THE RISKS') {
+                Write-Log 'Deployment cancelled. Configure break-glass accounts and try again.' -Level ERROR
+                exit 1
+            }
+            Write-Log 'Proceeding without break-glass accounts (NOT RECOMMENDED)' -Level WARNING
+        }
+        else {
+            Write-Log 'WhatIf mode: Skipping break-glass confirmation' -Level INFO
+        }
     }
     
     Write-Log "`nStarting configuration deployment..." -Level INFO
@@ -351,19 +382,19 @@ try {
     
     # Step 1: Baseline Configuration
     $step1 = Invoke-DeploymentStep `
-        -StepName "Step 1: Baseline Security Configuration" `
+        -StepName 'Step 1: Baseline Security Configuration' `
         -ScriptPath "$PSScriptRoot\TenantConfiguration\Set-BaselineConfig.ps1" `
         -Parameters @{}
     
     # Step 2: Password Policies
     $step2 = Invoke-DeploymentStep `
-        -StepName "Step 2: Password Policies (FedRAMP 180 days)" `
+        -StepName 'Step 2: Password Policies (FedRAMP 180 days)' `
         -ScriptPath "$PSScriptRoot\TenantConfiguration\Set-PasswordPolicies.ps1" `
         -Parameters @{ PasswordValidityPeriodDays = 180 }
     
     # Step 3: External Collaboration
     $step3 = Invoke-DeploymentStep `
-        -StepName "Step 3: External Collaboration Settings" `
+        -StepName 'Step 3: External Collaboration Settings' `
         -ScriptPath "$PSScriptRoot\TenantConfiguration\Set-ExternalCollaboration.ps1" `
         -Parameters @{ GuestAccessLevel = 'MostRestrictive' }
     
@@ -380,13 +411,13 @@ try {
     }
     
     $step4 = Invoke-DeploymentStep `
-        -StepName "Step 4: Conditional Access Policies" `
+        -StepName 'Step 4: Conditional Access Policies' `
         -ScriptPath "$PSScriptRoot\ConditionalAccess\Deploy-CAPolicies.ps1" `
         -Parameters $caParams
     
     # Step 5: SCUBA Controls
     $step5 = Invoke-DeploymentStep `
-        -StepName "Step 5: SCUBA Baseline Controls" `
+        -StepName 'Step 5: SCUBA Baseline Controls' `
         -ScriptPath "$PSScriptRoot\SCUBA\Set-SCUBAControls.ps1" `
         -Parameters @{}
     
@@ -395,12 +426,12 @@ try {
         Start-Sleep -Seconds 3
         
         $step6 = Invoke-DeploymentStep `
-            -StepName "Step 6: Compliance Testing" `
+            -StepName 'Step 6: Compliance Testing' `
             -ScriptPath "$PSScriptRoot\Audit\Test-Compliance.ps1" `
             -Parameters @{ Framework = 'All'; OutputFormat = 'JSON' }
     }
     else {
-        Write-Log "Skipping compliance testing (WhatIf mode or explicitly skipped)" -Level INFO
+        Write-Log 'Skipping compliance testing (WhatIf mode or explicitly skipped)' -Level INFO
         $step6 = $true
     }
     
@@ -410,48 +441,48 @@ try {
     
     Show-DeploymentSummary
     
-    Write-Header "Next Steps"
+    Write-Header 'Next Steps'
     
-    Write-Host "1. Review Conditional Access Policies:" -ForegroundColor Cyan
-    Write-Host "   https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade" -ForegroundColor White
+    Write-Host '1. Review Conditional Access Policies:' -ForegroundColor Cyan
+    Write-Host '   https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade' -ForegroundColor White
     
     if (-not $EnablePolicies) {
         Write-Host "`n2. Monitor Report-Only Mode:" -ForegroundColor Cyan
-        Write-Host "   - Review sign-in logs for CA policy impact" -ForegroundColor White
-        Write-Host "   - Test with pilot users" -ForegroundColor White
-        Write-Host "   - Enable policies when ready: .\Deploy-All.ps1 -EnablePolicies" -ForegroundColor White
+        Write-Host '   - Review sign-in logs for CA policy impact' -ForegroundColor White
+        Write-Host '   - Test with pilot users' -ForegroundColor White
+        Write-Host '   - Enable policies when ready: .\Deploy-All.ps1 -EnablePolicies' -ForegroundColor White
     }
     
     Write-Host "`n3. Complete Manual Configurations:" -ForegroundColor Cyan
-    Write-Host "   - Configure Password Protection in Azure Portal" -ForegroundColor White
-    Write-Host "   - Set up Privileged Identity Management (PIM)" -ForegroundColor White
-    Write-Host "   - Enable Self-Service Password Reset (SSPR)" -ForegroundColor White
-    Write-Host "   - Configure diagnostic settings and log retention" -ForegroundColor White
+    Write-Host '   - Configure Password Protection in Azure Portal' -ForegroundColor White
+    Write-Host '   - Set up Privileged Identity Management (PIM)' -ForegroundColor White
+    Write-Host '   - Enable Self-Service Password Reset (SSPR)' -ForegroundColor White
+    Write-Host '   - Configure diagnostic settings and log retention' -ForegroundColor White
     
     Write-Host "`n4. Run SCUBA Assessment:" -ForegroundColor Cyan
-    Write-Host "   Install-Module ScubaGear" -ForegroundColor White
-    Write-Host "   .\SCUBA\Set-SCUBAControls.ps1 -RunScubaGear" -ForegroundColor White
+    Write-Host '   Install-Module ScubaGear' -ForegroundColor White
+    Write-Host '   .\SCUBA\Set-SCUBAControls.ps1 -RunScubaGear' -ForegroundColor White
     
     Write-Host "`n5. Generate Compliance Report:" -ForegroundColor Cyan
-    Write-Host "   .\Audit\Export-ComplianceReport.ps1 -IncludeSignInLogs -IncludeRiskDetections" -ForegroundColor White
+    Write-Host '   .\Audit\Export-ComplianceReport.ps1 -IncludeSignInLogs -IncludeRiskDetections' -ForegroundColor White
     
     Write-Host "`n6. Ongoing Monitoring:" -ForegroundColor Cyan
-    Write-Host "   - Weekly: Review Identity Protection dashboard" -ForegroundColor White
-    Write-Host "   - Monthly: Run compliance tests and review guest access" -ForegroundColor White
-    Write-Host "   - Quarterly: Full compliance review and policy updates" -ForegroundColor White
+    Write-Host '   - Weekly: Review Identity Protection dashboard' -ForegroundColor White
+    Write-Host '   - Monthly: Run compliance tests and review guest access' -ForegroundColor White
+    Write-Host '   - Quarterly: Full compliance review and policy updates' -ForegroundColor White
     
     Write-Host "`n" -NoNewline
-    Write-Host "═" * 80 -ForegroundColor Green
+    Write-Host '═' * 80 -ForegroundColor Green
     Write-Host " Deployment completed in $($duration.TotalMinutes.ToString('F2')) minutes" -ForegroundColor Green
-    Write-Host "═" * 80 -ForegroundColor Green
-    Write-Host ""
+    Write-Host '═' * 80 -ForegroundColor Green
+    Write-Host ''
     
     if ($script:DeploymentErrors.Count -gt 0) {
-        Write-Log "Deployment completed with errors. Review the log for details." -Level WARNING
+        Write-Log 'Deployment completed with errors. Review the log for details.' -Level WARNING
         exit 1
     }
     else {
-        Write-Log "Deployment completed successfully!" -Level SUCCESS
+        Write-Log 'Deployment completed successfully!' -Level SUCCESS
         exit 0
     }
 }
