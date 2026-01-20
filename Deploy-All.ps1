@@ -339,11 +339,34 @@ try {
     # Display break-glass configuration
     if ($ExcludeBreakGlassGroup -or $ExcludeBreakGlassUsers) {
         Write-Log "`nBreak-Glass Configuration:" -Level INFO
+        
+        # Validate that the provided resources exist
         if ($ExcludeBreakGlassGroup) {
-            Write-Log "  Exclusion Group: $ExcludeBreakGlassGroup" -Level INFO
+            Write-Log '  Validating break-glass group...' -Level INFO
+            try {
+                $group = Get-MgGroup -GroupId $ExcludeBreakGlassGroup -ErrorAction Stop
+                Write-Log "  ✓ Group: $($group.DisplayName) ($ExcludeBreakGlassGroup)" -Level SUCCESS
+            }
+            catch {
+                Write-Log "  ✗ Group not found: $ExcludeBreakGlassGroup" -Level ERROR
+                Write-Log '  Create the group first or provide a valid Object ID' -Level ERROR
+                exit 1
+            }
         }
+        
         if ($ExcludeBreakGlassUsers) {
-            Write-Log "  Exclusion Users: $($ExcludeBreakGlassUsers -join ', ')" -Level INFO
+            Write-Log '  Validating break-glass users...' -Level INFO
+            foreach ($userId in $ExcludeBreakGlassUsers) {
+                try {
+                    $user = Get-MgUser -UserId $userId -ErrorAction Stop
+                    Write-Log "  ✓ User: $($user.UserPrincipalName) ($userId)" -Level SUCCESS
+                }
+                catch {
+                    Write-Log "  ✗ User not found: $userId" -Level ERROR
+                    Write-Log '  Create the user first or provide a valid Object ID' -Level ERROR
+                    exit 1
+                }
+            }
         }
     }
     else {
@@ -355,11 +378,25 @@ try {
         Write-Host 'Deploying Conditional Access policies without break-glass account exclusions' -ForegroundColor Yellow
         Write-Host 'can LOCK YOU OUT of your tenant if policies are misconfigured or enabled.' -ForegroundColor Yellow
         Write-Host ''
-        Write-Host 'Recommended actions:' -ForegroundColor Cyan
-        Write-Host '  1. Create dedicated break-glass accounts (2 minimum)' -ForegroundColor White
-        Write-Host '  2. Store credentials in a secure location (offline)' -ForegroundColor White
-        Write-Host '  3. Create an Azure AD group for break-glass accounts' -ForegroundColor White
-        Write-Host "  4. Rerun with: -ExcludeBreakGlassGroup '<GroupObjectId>'" -ForegroundColor White
+        Write-Host 'Break-glass accounts are EXISTING accounts/groups that will be excluded from CA policies.' -ForegroundColor Cyan
+        Write-Host ''
+        Write-Host 'Setup instructions:' -ForegroundColor Cyan
+        Write-Host '  1. Create 2+ dedicated break-glass user accounts in Entra ID:' -ForegroundColor White
+        Write-Host '     • Use strong, unique passwords stored offline' -ForegroundColor Gray
+        Write-Host '     • Assign Global Administrator role' -ForegroundColor Gray
+        Write-Host '     • Example: bg-admin01@yourtenant.onmicrosoft.com' -ForegroundColor Gray
+        Write-Host ''
+        Write-Host '  2. (Recommended) Create an Azure AD group for these accounts:' -ForegroundColor White
+        Write-Host "     New-MgGroup -DisplayName 'Break-Glass Accounts' -MailEnabled:`$false -SecurityEnabled:`$true" -ForegroundColor Gray
+        Write-Host ''
+        Write-Host '  3. Get the Object ID of the group or users:' -ForegroundColor White
+        Write-Host "     Get-MgGroup -Filter `"displayName eq 'Break-Glass Accounts'`" | Select-Object Id" -ForegroundColor Gray
+        Write-Host "     Get-MgUser -Filter `"startsWith(userPrincipalName,'bg-')`" | Select-Object Id,UserPrincipalName" -ForegroundColor Gray
+        Write-Host ''
+        Write-Host '  4. Rerun this script with:' -ForegroundColor White
+        Write-Host "     -ExcludeBreakGlassGroup '<GroupObjectId>'" -ForegroundColor Gray
+        Write-Host '     OR' -ForegroundColor Gray
+        Write-Host "     -ExcludeBreakGlassUsers @('<User1ObjectId>','<User2ObjectId>')" -ForegroundColor Gray
         Write-Host ''
         Write-Host 'Reference: https://learn.microsoft.com/entra/identity/role-based-access-control/security-emergency-access' -ForegroundColor Cyan
         Write-Host ''
@@ -381,19 +418,19 @@ try {
     Start-Sleep -Seconds 2
     
     # Step 1: Baseline Configuration
-    $step1 = Invoke-DeploymentStep `
+    Invoke-DeploymentStep `
         -StepName 'Step 1: Baseline Security Configuration' `
         -ScriptPath "$PSScriptRoot\TenantConfiguration\Set-BaselineConfig.ps1" `
         -Parameters @{}
     
     # Step 2: Password Policies
-    $step2 = Invoke-DeploymentStep `
+    Invoke-DeploymentStep `
         -StepName 'Step 2: Password Policies (FedRAMP 180 days)' `
         -ScriptPath "$PSScriptRoot\TenantConfiguration\Set-PasswordPolicies.ps1" `
         -Parameters @{ PasswordValidityPeriodDays = 180 }
     
     # Step 3: External Collaboration
-    $step3 = Invoke-DeploymentStep `
+    Invoke-DeploymentStep `
         -StepName 'Step 3: External Collaboration Settings' `
         -ScriptPath "$PSScriptRoot\TenantConfiguration\Set-ExternalCollaboration.ps1" `
         -Parameters @{ GuestAccessLevel = 'MostRestrictive' }
@@ -410,13 +447,13 @@ try {
         $caParams['ExcludeBreakGlassUsers'] = $ExcludeBreakGlassUsers
     }
     
-    $step4 = Invoke-DeploymentStep `
+    Invoke-DeploymentStep `
         -StepName 'Step 4: Conditional Access Policies' `
         -ScriptPath "$PSScriptRoot\ConditionalAccess\Deploy-CAPolicies.ps1" `
         -Parameters $caParams
     
     # Step 5: SCUBA Controls
-    $step5 = Invoke-DeploymentStep `
+    Invoke-DeploymentStep `
         -StepName 'Step 5: SCUBA Baseline Controls' `
         -ScriptPath "$PSScriptRoot\SCUBA\Set-SCUBAControls.ps1" `
         -Parameters @{}
@@ -425,14 +462,13 @@ try {
     if (-not $WhatIf -and -not $SkipComplianceTest) {
         Start-Sleep -Seconds 3
         
-        $step6 = Invoke-DeploymentStep `
+        Invoke-DeploymentStep `
             -StepName 'Step 6: Compliance Testing' `
             -ScriptPath "$PSScriptRoot\Audit\Test-Compliance.ps1" `
             -Parameters @{ Framework = 'All'; OutputFormat = 'JSON' }
     }
     else {
         Write-Log 'Skipping compliance testing (WhatIf mode or explicitly skipped)' -Level INFO
-        $step6 = $true
     }
     
     # Summary
